@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#8B5A2B">
+<title>中国象棋</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#2b2018;font-family:"Microsoft YaHei",sans-serif;touch-action:manipulation}
+#wrap{height:100%;display:flex;flex-direction:column}
+#top{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#1d150f;color:#e8c88a}
+#top .title{font-size:18px;font-weight:bold}
+#top button{background:#8B5A2B;color:#fff;border:none;border-radius:6px;padding:6px 14px;font-size:14px}
+#stage{flex:1;display:flex;align-items:center;justify-content:center;padding:6px}
+canvas{display:block;background:#e8b96a;border-radius:6px;box-shadow:0 4px 20px rgba(0,0,0,.5)}
+#msg{flex:0 0 auto;text-align:center;color:#e8c88a;background:#1d150f;padding:6px;font-size:15px;min-height:30px}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="top"><span class="title">中国象棋</span><button onclick="reset()">新对局</button></div>
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <div id="msg">红方走棋（点击棋子）</div>
+</div>
+<script>
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const N=9,M=10; let cell=40,pad=30,W,H;
+function resize(){
+  const st=document.getElementById('stage');
+  const w=st.clientWidth-12,h=st.clientHeight-12;
+  cell=Math.floor(Math.min(w/9,h/10)); pad=cell*0.7;
+  W=cell*8+pad*2; H=cell*9+pad*2;
+  cv.width=W;cv.height=H;cv.style.width=W+'px';cv.style.height=H+'px';
+  draw();
+}
+window.addEventListener('resize',resize);
+
+// 棋盘: row 0=黑底线(上), row 9=红底线(下)
+// pieces: [name,side] side 1=红 2=黑; 位置 board[r][c]
+const NAMES={r:'車馬相仕帥炮兵',b:'車馬象士將炮卒'};
+function initBoard(){
+  const b=Array.from({length:M},()=>Array(N).fill(null));
+  const back=['車','馬','相','仕','帥','仕','相','馬','車'];
+  for(let c=0;c<9;c++){b[9][c]=[back[c],1];b[0][c]=[back[c],2];}
+  b[7][1]=['炮',1];b[7][7]=['炮',1];b[2][1]=['炮',2];b[2][7]=['炮',2];
+  for(let c=0;c<9;c+=2){b[6][c]=['兵',1];b[3][c]=['卒',2];}
+  return b;
+}
+let board,turn=1,sel=null,moves=[],over=false,last=null;
+function reset(){board=initBoard();turn=1;sel=null;moves=[];over=false;last=null;setMsg('红方走棋（点击棋子）');resize();}
+
+const RED=1,BLK=2;
+function inB(r,c){return r>=0&&r<10&&c>=0&&c<9;}
+function own(r,c,s){const p=board[r][c];return p&&p[1]===s;}
+function palace(r,c,s){if(c<3||c>5)return false;return s===RED?(r>=7&&r<=9):(r>=0&&r<=2);}
+
+function pseudo(r,c){
+  const p=board[r][c],s=p[1],t=p[0],out=[];
+  const add=(rr,cc)=>{if(inB(rr,cc)&&(!own(rr,cc,s)))out.push([rr,cc]);};
+  if(t==='車'||t==='车'){
+    [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dr,dc])=>{
+      let rr=r+dr,cc=c+dc;
+      while(inB(rr,cc)){out.push([rr,cc]);if(own(rr,cc,s))break;rr+=dr;cc+=dc;}
+    });
+  }else if(t==='馬'||t==='马'){
+    const jumps=[[2,1,1,0],[2,-1,1,0],[-2,1,-1,0],[-2,-1,-1,0],[1,2,0,1],[1,-2,0,-1],[-1,2,0,1],[-1,-2,0,-1]];
+    jumps.forEach(([dr,dc,lr,lc])=>{
+      const rr=r+dr,cc=c+dc;
+      if(inB(rr,cc)&&!own(r+lr,c+lc,s))add(rr,cc);
+    });
+  }else if(t==='炮'||t==='砲'){
+    [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dr,dc])=>{
+      let rr=r+dr,cc=c+dc,jumped=false;
+      while(inB(rr,cc)){
+        if(!jumped){if(!own(rr,cc,s))out.push([rr,cc]);else jumped=true;}
+        else{if(own(rr,cc,s)){out.push([rr,cc]);break;}}
+        rr+=dr;cc+=dc;
+      }
+    });
+  }else if(t==='相'||t==='象'){
+    [[2,2],[2,-2],[-2,2],[-2,-2]].forEach(([dr,dc])=>{
+      const rr=r+dr,cc=c+dc;
+      if(inB(rr,cc)&&(s===RED?r>=5:r<=4)&&!own(r+dr/2,c+dc/2,s))add(rr,cc);
+    });
+  }else if(t==='仕'||t==='士'){
+    [[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([dr,dc])=>{
+      const rr=r+dr,cc=c+dc;
+      if(palace(rr,cc,s))add(rr,cc);
+    });
+  }else if(t==='帥'||t==='將'||t==='帅'||t==='将'){
+    [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dr,dc])=>{
+      const rr=r+dr,cc=c+dc;if(palace(rr,cc,s))add(rr,cc);
+    });
+    // 白脸将
+    [[1,0],[-1,0]].forEach(([dr])=>{
+      let rr=r+dr,op=s===RED?BLK:RED;
+      while(inB(rr,c)){
+        if(own(rr,c,op)){out.push([rr,c]);break;}
+        rr+=dr;
+      }
+    });
+  }else if(t==='兵'||t==='卒'){
+    const fwd=s===RED?-1:1;
+    add(r+fwd,c);
+    if(s===RED?r<=4:r>=5){add(r,c-1);add(r,c+1);}
+  }
+  return out;
+}
+function legal(r,c){
+  const p=board[r][c],s=p[1],out=[];
+  for(const[rr,cc]of pseudo(r,c)){
+    const cap=board[rr][cc];
+    board[rr][cc]=board[r][c];board[r][c]=null;
+    let bad=false;
+    // 找对方将
+    let kr=-1,kc=-1;
+    for(let i=0;i<10;i++)for(let j=0;j<9;j++){const q=board[i][j];if(q&&q[0]===('帥'||'將')&&(q[1]===s)){}}
+    // 简单找将
+    let kname=s===RED?'帥':'將';
+    outer:for(let i=0;i<10;i++)for(let j=0;j<9;j++){const q=board[i][j];if(q&&q[0]===kname&&q[1]===s){kr=i;kc=j;break outer;}}
+    if(kr<0||!inB(kr,kc))bad=true;
+    else{
+      // 检查将是否被吃 or 白脸
+      if(board[kr][kc]&&board[kr][kc][1]!==s)bad=true;
+      else{
+        // 白脸将检测: 两将相对
+        let ok=board[kr][kc];
+        for(let i=0;i<10;i++)for(let j=0;j<9;j++){const q=board[i][j];if(q&&(q[0]==='將')&&q[1]!==s&&j===kc){
+          let blocked=false;for(let rr=Math.min(kr,i)+1;rr<Math.max(kr,i);rr++)if(board[rr][kc])blocked=true;
+          if(!blocked)bad=true;
+        }}
+      }
+    }
+    board[r][c]=board[rr][cc];board[rr][cc]=cap;
+    if(!bad)out.push([rr,cc]);
+  }
+  return out;
+}
+function allMoves(s){
+  const out=[];
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){const p=board[r][c];if(p&&p[1]===s){for(const m of legal(r,c))out.push({fr:r,fc:c,tr:m[0],tc:m[1]});}}
+  return out;
+}
+// ===== AI =====
+const VAL={帥:10000,將:10000,車:900,馬:400,炮:450,相:200,象:200,仕:200,士:200,兵:100,卒:100};
+function evaluate(){
+  let sc=0;
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){const p=board[r][c];if(!p)continue;
+    let v=VAL[p[0]]||100;
+    // 位置加成
+    if(p[0]==='兵'||p[0]==='卒'){if(p[1]===RED?r<=4:r>=5)v+=50;}
+    if(p[0]==='車'){v+= (p[1]===RED?9-r:r)*4;}
+    sc+=(p[1]===BLK?1:-1)*v;
+  }
+  return sc;
+}
+function apply(m){const cap=board[m.tr][m.tc];board[m.tr][m.tc]=board[m.fr][m.fc];board[m.fr][m.fc]=null;return cap;}
+function undo(m,cap){board[m.fr][m.fc]=board[m.tr][m.tc];board[m.tr][m.tc]=cap;}
+function minimax(depth,alpha,beta,maxing){
+  if(depth===0)return evaluate();
+  const s=maxing?BLK:RED;
+  const ms=allMoves(s);
+  if(!ms.length){return maxing?9000:-9000;} // 无棋可走
+  // 排序: 吃子优先
+  ms.sort((a,b)=>{const ca=board[a.tr][a.tc],cb=board[b.tr][b.tc];return(cb?VAL[cb[0]]:0)-(ca?VAL[ca[0]]:0);});
+  if(maxing){let best=-1e9;for(const m of ms){const cap=apply(m);const v=minimax(depth-1,alpha,beta,false);undo(m,cap);if(v>best)best=v;if(best>alpha)alpha=best;if(beta<=alpha)break;}return best;}
+  else{let best=1e9;for(const m of ms){const cap=apply(m);const v=minimax(depth-1,alpha,beta,true);undo(m,cap);if(v<best)best=v;if(best<beta)beta=best;if(beta<=alpha)break;}return best;}
+}
+function aiMove(){
+  const ms=allMoves(BLK);
+  if(!ms.length)return;
+  ms.sort((a,b)=>{const ca=board[a.tr][a.tc],cb=board[b.tr][b.tc];return(cb?VAL[cb[0]]:0)-(ca?VAL[ca[0]]:0);});
+  let best=null,bv=1e9;
+  for(const m of ms){const cap=apply(m);const v=minimax(3,-1e9,1e9,false);undo(m,cap);if(v<bv){bv=v;best=m;}}
+  if(best)doMove(best);
+}
+function doMove(m){
+  last=[m,m];
+  board[m.tr][m.tc]=board[m.fr][m.fc];board[m.fr][m.fc]=null;
+  const moved=board[m.tr][m.tc];
+  sel=null;moves=[];
+  if(moved[0]==='帥'||moved[0]==='將'){over=true;finish(turn===RED?'黑方胜！':'红方胜！');return;}
+  turn=turn===RED?BLK:RED;
+  if(turn===RED){setMsg('红方走棋（点击棋子）');}
+  else{setMsg('黑方思考中…');draw();setTimeout(()=>{aiMove();resize();},300);}
+}
+function finish(t){over=true;setMsg(t+'  （点新对局重开）');}
+
+// ===== 绘制 =====
+function px(r,c){return[pad+c*cell,pad+r*cell];}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#e8b96a';ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='#6b4a1f';ctx.lineWidth=1.5;
+  // 横线
+  for(let r=0;r<10;r++){const[x,y]=px(r,0);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+8*cell,y);ctx.stroke();}
+  // 竖线
+  for(let c=0;c<9;c++){
+    const[x0,y0]=px(0,c),[x1,y1]=px(9,c);
+    ctx.beginPath();
+    if(c===0||c===8){ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);}
+    else{ctx.moveTo(x0,y0);ctx.lineTo(x0,y0+4*cell);ctx.moveTo(x0,y1-4*cell);ctx.lineTo(x1,y1);}
+    ctx.stroke();
+  }
+  // 九宫斜线
+  ctx.beginPath();ctx.moveTo(...px(0,3));ctx.lineTo(...px(2,5));ctx.moveTo(...px(0,5));ctx.lineTo(...px(2,3));
+  ctx.moveTo(...px(7,3));ctx.lineTo(...px(9,5));ctx.moveTo(...px(7,5));ctx.lineTo(...px(9,3));ctx.stroke();
+  // 楚河汉界
+  ctx.fillStyle='#e8b96a';ctx.fillRect(pad,pad+4*cell,8*cell,cell);
+  ctx.fillStyle='#8B5A2B';ctx.font=(cell*0.5)+'px serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText('楚 河',pad+2*cell,pad+4.5*cell);ctx.fillText('汉 界',pad+6*cell,pad+4.5*cell);
+  // 上一步
+  if(last){ctx.strokeStyle='#c9a227';ctx.lineWidth=3;
+    [last[0],last[1]].forEach(m=>{const[x,y]=px(m.tr,m.tc);ctx.beginPath();ctx.arc(x,y,cell*0.45,0,7);ctx.stroke();});}
+  // 棋子
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){const p=board[r][c];if(!p)continue;
+    const[x,y]=px(r,c);const rad=cell*0.42;
+    ctx.beginPath();ctx.arc(x,y,rad,0,7);
+    ctx.fillStyle=p[1]===RED?'#f5e6c8':'#3a2a1a';ctx.fill();
+    ctx.strokeStyle=p[1]===RED?'#b03a2e':'#e8c88a';ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle=p[1]===RED?'#b03a2e':'#e8c88a';
+    ctx.font='bold '+(cell*0.42)+'px "Microsoft YaHei"';
+    ctx.fillText(p[0],x,y+1);
+  }
+  // 选中
+  if(sel){const[x,y]=px(sel[0],sel[1]);ctx.strokeStyle='#1e8449';ctx.lineWidth=3;ctx.beginPath();ctx.arc(x,y,cell*0.45,0,7);ctx.stroke();}
+  // 落点
+  for(const[mr,mc]of moves){const[x,y]=px(mr,mc);
+    ctx.beginPath();
+    if(board[mr][mc]){ctx.arc(x,y,cell*0.45,0,7);ctx.strokeStyle='#1e8449';ctx.lineWidth=3;ctx.stroke();}
+    else{ctx.arc(x,y,cell*0.14,0,7);ctx.fillStyle='#1e8449';ctx.fill();}
+  }
+}
+function setMsg(t){document.getElementById('msg').textContent=t;}
+
+cv.addEventListener('click',e=>{
+  if(over)return;
+  const rect=cv.getBoundingClientRect();
+  const x=e.clientX-rect.left,y=e.clientY-rect.top;
+  let c=Math.round((x-pad)/cell),r=Math.round((y-pad)/cell);
+  if(r<0||r>9||c<0||c>8)return;
+  const p=board[r][c];
+  if(sel&&moves.some(([mr,mc])=>mr===r&&mc===c)){doMove({fr:sel[0],fc:sel[1],tr:r,tc:c});resize();return;}
+  if(p&&p[1]===turn){sel=[r,c];moves=legal(r,c);}
+  else{sel=null;moves=[];}
+  draw();
+});
+reset();
+</script>
+</body>
+</html>
